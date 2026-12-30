@@ -13,8 +13,7 @@
  * low-latency local translation. It requires a llama.cpp build with Tencent's
  * STQ1_0 support; native runtime integration lives outside this manager.
  *
- * The catalogue below also carries a model of a second family,
- * Index-Translate. The names here still say "HyMT2" because settings, stored
+ * The catalogue also carries PLaMo 3, FumetoTranslate and Index-Translate. The names here still say "HyMT2" because settings, stored
  * selections and extensions are keyed on them; they mean "the on-device
  * translation model", whichever family it is.
  */
@@ -61,6 +60,7 @@ export type BundledHyMT2Variant =
 	| 'manga-v2'
 	| 'manga-v3'
 	| 'manga-v5'
+	| 'plamo3'
 	| 'index-manga-v1';
 /**
  * The on-device encoder-decoder translators: not GGUFs and not run by llama.cpp. Their files, downloads and native
@@ -209,6 +209,30 @@ export const HYMT2_VARIANTS: Record<HyMT2Variant, HyMT2VariantSpec> = {
 		fixedSampling: true,
 		japaneseToEnglishOnly: true
 	},
+	'plamo3': {
+		kind: 'bundled',
+		filename: 'plamo-3-translate-0.8b-Q4_K_M.gguf',
+		url: 'https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF/resolve/437115d67f543bcf630eac1cdc0735f8cdee4b2e/plamo-3-translate-0.8b-Q4_K_M.gguf',
+		sizeBytes: 573_126_848,
+		get label() { return m.model_variant_plamo_label(); },
+		title: () => 'PLaMo 3 Translate 0.8B',
+		modelName: 'plamo-3-translate-0.8b',
+		sizeLabel: '573 MB',
+		quantLabel: 'Q4_K_M',
+		description: () => m.model_variant_plamo_description(),
+		promptProfile: 'plamo3',
+		fixedSampling: true
+	},
+	'fumetotranslate-id': {
+		kind: 'encdec',
+		filename: 'fumetotranslate-id',
+		get label() { return m.model_variant_indonesian_label(); },
+		title: () => 'FumetoTranslate · JA → ID',
+		modelName: 'fumetotranslate-manga-japanese-to-indonesian',
+		sizeLabel: '452 MB',
+		quantLabel: 'INT8',
+		description: () => m.model_variant_indonesian_description()
+	},
 	fumetotranslate: {
 		kind: 'encdec',
 		// The model's folder under appDataDir()/models/ (ENCDEC_MODELS.fumetotranslate.dir).
@@ -252,6 +276,7 @@ export const HYMT2_VARIANTS: Record<HyMT2Variant, HyMT2VariantSpec> = {
 
 /** The bundled variants, in picker order. `custom` is deliberately excluded. */
 export const BUNDLED_HYMT2_VARIANTS = [
+	'plamo3',
 	'stock',
 	'manga-v2',
 	'manga-v3',
@@ -260,7 +285,7 @@ export const BUNDLED_HYMT2_VARIANTS = [
 ] as const;
 
 /** The encoder-decoder translators, in picker order. Settings shows a deprecated one only to its owner. */
-export const ENCDEC_HYMT2_VARIANTS = ['fumetotranslate', 'manga-ja-en-v1'] as const satisfies readonly EncDecVariant[];
+export const ENCDEC_HYMT2_VARIANTS = ['fumetotranslate', 'fumetotranslate-id', 'manga-ja-en-v1'] as const satisfies readonly EncDecVariant[];
 
 export function isEncDecVariant(variant: HyMT2Variant): variant is EncDecVariant {
 	return HYMT2_VARIANTS[variant].kind === 'encdec';
@@ -299,6 +324,7 @@ export function bundledSpec(
 export function activeHyMT2Variant(): HyMT2Variant {
 	const stored = get(settings) as { hyMT2Variant?: string; customModel?: unknown };
 	const value = stored.hyMT2Variant;
+	if (value === 'fumetotranslate-id' || value === 'plamo3') return value;
 	if (value === 'fumetotranslate') return 'fumetotranslate';
 	if (value === 'manga-ja-en-v1') return 'manga-ja-en-v1';
 	if (value === 'index-manga-v1') return 'index-manga-v1';
@@ -461,7 +487,7 @@ export async function isModelDownloaded(variant: HyMT2Variant = activeHyMT2Varia
 }
 
 /**
- * Start downloading the Hy-MT2 1.8B 1.25-bit GGUF.
+ * Start downloading a bundled GGUF.
  *
  * Legacy models are deliberately cleaned up only after the replacement
  * download succeeds. A failed or cancelled migration therefore leaves the
@@ -472,6 +498,20 @@ export async function downloadHyMT2Model(variant: BundledHyMT2Variant): Promise<
 	downloadInProgress = true;
 	let replacementWritten = false;
 	const spec = bundledSpec(variant);
+
+	if (variant === 'plamo3') {
+		try {
+			const { confirm } = await import('@tauri-apps/plugin-dialog');
+			if (!await confirm(m.model_variant_plamo_agreement(), { title: spec.title() })) {
+				downloadInProgress = false;
+				return;
+			}
+		} catch (error) {
+			downloadInProgress = false;
+			ggufDownloadState.set({ variant, status: 'error', error: String(error) });
+			return;
+		}
+	}
 
 	ggufDownloadState.set({
 		status: 'downloading',
@@ -624,6 +664,8 @@ export function translatesOnlyJapaneseToEnglish(variant: HyMT2Variant): boolean 
 	return HYMT2_VARIANTS[variant]?.japaneseToEnglishOnly === true;
 }
 
+export const PLAMO_TARGETS: readonly string[] = ['en', 'es', 'it', 'fr', 'de', 'id'];
+
 /**
  * The on-device language pair a translation with this model uses. A model that translates one pair is always asked
  * for that pair: the source language also decides how a page's text is recognised and in what order it is read, so a
@@ -635,6 +677,8 @@ export function onDeviceLanguagesFor(
 	sourceLang: string,
 	targetLang: string
 ): { sourceLang: string; targetLang: string } {
+	if (variant === 'fumetotranslate-id') return { sourceLang: 'ja', targetLang: 'id' };
+	if (variant === 'plamo3') return { sourceLang: 'ja', targetLang: PLAMO_TARGETS.includes(targetLang) ? targetLang : 'en' };
 	return translatesOnlyJapaneseToEnglish(variant) ? { sourceLang: 'ja', targetLang: 'en' } : { sourceLang, targetLang };
 }
 

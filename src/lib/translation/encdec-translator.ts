@@ -1,5 +1,5 @@
 /**
- * The on-device Japanese-to-English encoder-decoder translators, run natively through `__fumeto_encdec_native`
+ * The on-device Japanese manga encoder-decoder translators, run natively through `__fumeto_encdec_native`
  * (tokenizers, both ONNX graphs and beam search in Kotlin). Android only: a plain browser and the desktop build have no
  * such bridge, so Settings does not offer the models there and `encdecAvailable()` is false.
  *

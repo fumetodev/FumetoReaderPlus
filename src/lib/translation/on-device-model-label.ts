@@ -24,6 +24,8 @@ const RECORD_NAMES: Record<HyMT2Variant, string> = {
 	'manga-v5': 'hymt2-manga-v5',
 	'index-manga-v1': 'index-translate-manga-v1',
 	fumetotranslate: 'fumetotranslate',
+	'fumetotranslate-id': 'fumetotranslate-id',
+	plamo3: 'plamo-3-translate-0.8b',
 	'manga-ja-en-v1': 'manga-ja-en-v1',
 	custom: 'custom-gguf'
 };
@@ -34,7 +36,7 @@ const RECORD_NAMES: Record<HyMT2Variant, string> = {
  * different modes can be told apart. The mode defaults to page, the setting's
  * default.
  */
-const MODEL_HAS_MODES: Partial<Record<HyMT2Variant, true>> = { fumetotranslate: true };
+const MODEL_HAS_MODES: Partial<Record<HyMT2Variant, true>> = { fumetotranslate: true, 'fumetotranslate-id': true };
 
 export function onDeviceModelLabel(variant: HyMT2Variant, ocrProvider: string, encdecMode: 'page' | 'line' = 'page'): string {
 	const name = MODEL_HAS_MODES[variant] ? `${RECORD_NAMES[variant]}-${encdecMode}` : RECORD_NAMES[variant];

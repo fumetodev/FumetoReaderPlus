@@ -112,6 +112,7 @@ class InferenceForegroundService : Service() {
         fun modelLabelForPath(modelPath: String): String {
             val filename = modelPath.substringAfterLast('/')
             if (filename.equals(CUSTOM_MODEL_FILENAME, ignoreCase = true)) return CUSTOM_MODEL_LABEL
+            if (filename == "plamo-3-translate-0.8b-Q4_K_M.gguf") return "PLaMo 3 Translate 0.8B (Q4_K_M)"
             val match = MANGA_VARIANT.find(filename)
             if (filename.contains(INDEX_TRANSLATE_MARKER, ignoreCase = true)) {
                 val revision = match?.let { it.groupValues[1] + it.groupValues[2].lowercase() }

@@ -433,7 +433,7 @@ export interface ModelLoadOptions {
 }
 
 /** The model families the native layer knows how to prompt. */
-export type PromptProfile = 'hy-mt2' | 'index-translate';
+export type PromptProfile = 'hy-mt2' | 'index-translate' | 'plamo3';
 
 /**
  * What is resident in the native layer, as far as this page knows: the path
@@ -670,7 +670,8 @@ export async function translateWithHyMT2(
 	sourceLang: string = 'ja',
 	targetLang: string = 'en',
 	signal?: AbortSignal,
-	temperature?: number
+	temperature?: number,
+	page = ''
 ): Promise<string> {
 	const samplerTemperature = temperature ?? resolveOnDeviceTemperature();
 	const releaseTurn = await acquireInferenceTurn(signal);
@@ -712,7 +713,8 @@ export async function translateWithHyMT2(
 		}
 
 		const { promise } = invokeCallback(INFERENCE_TIMEOUT_MS, 'llama inference', (callbackId) => {
-			bridge.translate(text, sourceLang, targetLang, samplerTemperature, callbackId);
+			if (page) bridge.translateWithPage(text, sourceLang, targetLang, samplerTemperature, page, callbackId);
+			else bridge.translate(text, sourceLang, targetLang, samplerTemperature, callbackId);
 		});
 
 		let result: string;

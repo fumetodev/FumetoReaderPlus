@@ -4608,6 +4608,11 @@
 		"model": "claude-opus-5.5 (in-session, hand-drafted)",
 		"draftedAt": "2026-10-29T23:16:27.887Z"
 	},
+	"model_variant_hub": {
+		"sourceHash": "70cfabfd512fa28d",
+		"model": "verbatim",
+		"draftedAt": "2026-12-30T14:20:25.584Z"
+	},
 	"model_variant_index_manga_v1_description": {
 		"sourceHash": "1ca7111976144ed8",
 		"model": "claude-opus-5-5",
@@ -4617,6 +4622,16 @@
 		"sourceHash": "ea68f368bfe4f682",
 		"model": "claude-opus-5-5",
 		"draftedAt": "2026-10-12T00:51:54.125Z"
+	},
+	"model_variant_indonesian_description": {
+		"sourceHash": "a8329996d587178c",
+		"model": "Codex",
+		"draftedAt": "2026-12-30T14:14:11.267Z"
+	},
+	"model_variant_indonesian_label": {
+		"sourceHash": "ef27742f56ba04c5",
+		"model": "verbatim",
+		"draftedAt": "2026-12-30T14:20:25.584Z"
 	},
 	"model_variant_manga_ja_en_v1_description": {
 		"sourceHash": "2166a6898d463a3f",
@@ -4657,6 +4672,31 @@
 		"sourceHash": "7e8c488cd05d53cb",
 		"model": "anthropic/claude-sonnet-5",
 		"draftedAt": "2026-09-03T05:50:11.389Z"
+	},
+	"model_variant_plamo_agreement": {
+		"sourceHash": "2e803aaa90ac4862",
+		"model": "Codex",
+		"draftedAt": "2026-12-30T14:17:35.345Z"
+	},
+	"model_variant_plamo_credit": {
+		"sourceHash": "692e0c4726cdf00d",
+		"model": "verbatim",
+		"draftedAt": "2026-12-30T14:20:25.584Z"
+	},
+	"model_variant_plamo_description": {
+		"sourceHash": "47561972f38d9a6d",
+		"model": "Codex",
+		"draftedAt": "2026-12-30T14:14:11.267Z"
+	},
+	"model_variant_plamo_label": {
+		"sourceHash": "d1953061f8549c73",
+		"model": "verbatim",
+		"draftedAt": "2026-12-30T14:20:25.584Z"
+	},
+	"model_variant_plamo_license": {
+		"sourceHash": "ae04d70d20aebe44",
+		"model": "verbatim",
+		"draftedAt": "2026-12-30T14:20:25.584Z"
 	},
 	"model_variant_stock_description": {
 		"sourceHash": "332a98c42092dafa",

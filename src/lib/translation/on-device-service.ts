@@ -913,6 +913,10 @@ export async function translatePageOnDevice(
 		return null;
 	};
 
+	const plamoPage = pageVariant === 'plamo3' && validBlocks.length > 1
+		? validBlocks.filter((block, i) => modelSkip(i) === null && !lookupSfx(block.text)).map(block => block.text).join('\n')
+		: '';
+
 	// Page mode: every block the model will translate goes in one call, in
 	// reading order, and is its context; skipped blocks and dictionary sound
 	// effects are neither. The loop below then takes each block's translation
@@ -1050,7 +1054,8 @@ export async function translatePageOnDevice(
 								effectiveSourceLang,
 								targetLang,
 								signal,
-								options?.runtimeOverrides?.temperature
+								options?.runtimeOverrides?.temperature,
+								plamoPage
 							);
 						if (translatedText.trim().length > 0) hyModelSuccesses += 1;
 						else hyModelErrors += 1;

@@ -6,7 +6,7 @@
 	import Switch from '$lib/components/ui/Switch.svelte';
 	import { slidingSelection } from '$lib/util/sliding-selection.js';
 	import { randomUUID } from '$lib/util/uuid.js';
-	import { ggufDownloadState, downloadHyMT2Model, cancelModelDownload as cancelGgufDownload, deleteHyMT2Model, isModelDownloaded, variantUsesFixedSampling, translatesOnlyJapaneseToEnglish, onDeviceLanguagesFor, HYMT2_VARIANTS, BUNDLED_HYMT2_VARIANTS, ENCDEC_HYMT2_VARIANTS, bundledSpec, type HyMT2Variant, type BundledHyMT2Variant } from '$lib/translation/gguf-model-manager.js';
+	import { ggufDownloadState, downloadHyMT2Model, cancelModelDownload as cancelGgufDownload, deleteHyMT2Model, isModelDownloaded, PLAMO_TARGETS, variantUsesFixedSampling, translatesOnlyJapaneseToEnglish, onDeviceLanguagesFor, HYMT2_VARIANTS, BUNDLED_HYMT2_VARIANTS, ENCDEC_HYMT2_VARIANTS, bundledSpec, type HyMT2Variant, type BundledHyMT2Variant } from '$lib/translation/gguf-model-manager.js';
 	import { modelMemoryAdvice, readDeviceMemory } from '$lib/device/device-memory.js';
 	import { encdecModelDownloadStates, downloadEncDecModel, cancelEncDecModelDownload, encdecModelTotalBytes, ENCDEC_MODELS } from '$lib/translation/encdec-model-manager.js';
 	import { encdecAvailable, releaseEncDec } from '$lib/translation/encdec-translator.js';
@@ -25,6 +25,7 @@
 	import type { ProviderConfig, ProviderType, LLMModel } from '$lib/translation/llm-types.js';
 	import { loadProviderApiKey } from '$lib/settings/secure-storage.js';
 	import { stageProviderKeyDraft } from '$lib/settings/provider-key-drafts.js';
+	import { openExternal } from '$lib/util/external-links.js';
 	import { isAndroid } from '$lib/util/platform.js';
 	import ModelPicker from './ModelPicker.svelte';
 
@@ -339,7 +340,9 @@
 		'manga-v2': false,
 		'manga-v3': false,
 		'manga-v5': false,
+		plamo3: false,
 		'index-manga-v1': false,
+		'fumetotranslate-id': false,
 		fumetotranslate: false,
 		'manga-ja-en-v1': false,
 		custom: false
@@ -354,27 +357,30 @@
 	const encdecRuns = encdecAvailable();
 	// A model that translates one pair offers only that pair. The pair chosen for the others stays in the draft, so
 	// switching back to a multilingual model brings it back; translation resolves it the same way (onDeviceLanguagesFor).
-	let languagesFixedByModel = $derived(translatesOnlyJapaneseToEnglish(draft.hyMT2Variant));
+	let selectedIsPlamo = $derived(draft.hyMT2Variant === 'plamo3');
+	let selectedIsIndonesian = $derived(draft.hyMT2Variant === 'fumetotranslate-id');
+	let languagesFixedByModel = $derived(selectedIsIndonesian || translatesOnlyJapaneseToEnglish(draft.hyMT2Variant));
 	let shownLanguages = $derived(onDeviceLanguagesFor(draft.hyMT2Variant, draft.onDeviceSourceLang, draft.onDeviceTargetLang));
 	let sourceLanguageOptions = $derived(
-		ON_DEVICE_SOURCE_LANGUAGES.filter((lang) => !languagesFixedByModel || lang.code === shownLanguages.sourceLang)
+		ON_DEVICE_SOURCE_LANGUAGES.filter((lang) => (!selectedIsPlamo && !languagesFixedByModel) || lang.code === shownLanguages.sourceLang)
 	);
 	let targetLanguageOptions = $derived(
-		ON_DEVICE_TARGET_LANGUAGES.filter((lang) => !languagesFixedByModel || lang.code === shownLanguages.targetLang)
+		ON_DEVICE_TARGET_LANGUAGES.filter((lang) => selectedIsPlamo ? PLAMO_TARGETS.includes(lang.code) : !languagesFixedByModel || lang.code === shownLanguages.targetLang)
 	);
 	// Follows the pair being edited, so the badge moves the moment the target language changes.
 	let recommendedVariant = $derived(recommendedHyMT2Variant(draft.onDeviceSourceLang, draft.onDeviceTargetLang, encdecRuns));
 	// Deprecated models are not offered for download; their card shows only to someone who has one or has it selected.
 	let visibleBundledVariants = $derived(
-		BUNDLED_HYMT2_VARIANTS.filter((v) => !HYMT2_VARIANTS[v].deprecated || hyMT2Downloaded[v] || draft.hyMT2Variant === v)
+		BUNDLED_HYMT2_VARIANTS.filter((v) => v !== 'plamo3' || isAndroid).filter((v) => !HYMT2_VARIANTS[v].deprecated || hyMT2Downloaded[v] || draft.hyMT2Variant === v)
 	);
 	let visibleEncDecVariants = $derived(
 		ENCDEC_HYMT2_VARIANTS.filter((v) => !HYMT2_VARIANTS[v].deprecated || hyMT2Downloaded[v] || draft.hyMT2Variant === v)
 	);
 	// Each encoder-decoder model downloads on its own; a store per model keeps one's progress off the other's card.
+	const indonesianDownload = encdecModelDownloadStates['fumetotranslate-id'];
 	const fumetotranslateDownload = encdecModelDownloadStates.fumetotranslate;
 	const mangaJaEnV1Download = encdecModelDownloadStates['manga-ja-en-v1'];
-	let encdecStates = $derived({ fumetotranslate: $fumetotranslateDownload, 'manga-ja-en-v1': $mangaJaEnV1Download });
+	let encdecStates = $derived({ 'fumetotranslate-id': $indonesianDownload, fumetotranslate: $fumetotranslateDownload, 'manga-ja-en-v1': $mangaJaEnV1Download });
 
 	// Vision models (PP-OCR detector + recogniser, rtmdet layout). Downloaded
 	// on demand; the readiness flag drives the card below and nothing else, so
@@ -399,7 +405,9 @@
 			'manga-v2': false,
 			'manga-v3': false,
 			'manga-v5': false,
+			plamo3: false,
 			'index-manga-v1': false,
+			'fumetotranslate-id': false,
 			fumetotranslate: false,
 			'manga-ja-en-v1': false,
 			custom: false
@@ -414,7 +422,7 @@
 		// The encoder-decoder translator's files can disappear behind this tab's back: its engine deletes a file that
 		// fails the integrity check and resets the download state to idle. Re-probe whenever that state settles, so the
 		// card offers Download again instead of a Ready model that can never load.
-		const statuses = [$fumetotranslateDownload.status, $mangaJaEnV1Download.status];
+		const statuses = [$indonesianDownload.status, $fumetotranslateDownload.status, $mangaJaEnV1Download.status];
 		if (hyMT2ChecksLoaded && statuses.every((status) => status === 'idle' || status === 'completed' || status === 'error')) untrack(() => { void refreshHyMT2Downloaded(); });
 	});
 
@@ -432,6 +440,7 @@
 		if (draft.hyMT2Variant === variant) return;
 		const previous = draft.hyMT2Variant;
 		draft.hyMT2Variant = variant;
+		if (variant === 'fumetotranslate-id') draft.encdecMode = 'page';
 		// Next translation loads the newly selected file; drop the old one now.
 		const { unloadModel } = await import('$lib/translation/llamacpp-bridge.js');
 		await unloadModel().catch(() => undefined);
@@ -1034,10 +1043,12 @@
 		     ONNX Runtime the encoder-decoder translator; the name shown is the
 		     family of the selected model. -->
 		<div class="rounded-lg bg-surface-800 px-3 py-2">
-			<span class="text-xs font-medium text-primary-400" data-on-device-backend-name>{selectedIsEncDec ? HYMT2_VARIANTS[draft.hyMT2Variant].title() : selectedIsIndexTranslate ? m.settings_translation_index_translate_2b() : m.settings_translation_hy_mt2_1_8b()}</span>
+			<span class="text-xs font-medium text-primary-400" data-on-device-backend-name>{selectedIsEncDec || selectedIsPlamo ? HYMT2_VARIANTS[draft.hyMT2Variant].title() : selectedIsIndexTranslate ? m.settings_translation_index_translate_2b() : m.settings_translation_hy_mt2_1_8b()}</span>
 		</div>
 		<p class="mt-1.5 text-[11px] text-surface-500">
-			{#if selectedIsEncDec}
+			{#if selectedIsPlamo || selectedIsIndonesian}
+				{HYMT2_VARIANTS[draft.hyMT2Variant].description()}
+			{:else if selectedIsEncDec}
 				{m.settings_translation_encdec_intro()}
 			{:else if selectedIsIndexTranslate}
 				{m.settings_translation_index_translate_intro()}
@@ -1129,7 +1140,7 @@
 						</div>
 						<div class="mt-1.5 flex items-center gap-3">
 							<div class="min-w-0 flex-1" data-hymt2-meta>
-								<p class="text-[11px] text-surface-400">{m.settings_translation_meta_model({ value: spec.modelName })}</p>
+								<p class="break-all text-[11px] text-surface-400">{m.settings_translation_meta_model({ value: spec.modelName })}</p>
 								<p class="text-[11px] text-surface-400">{m.settings_translation_meta_size({ value: spec.sizeLabel })}</p>
 								<p class="text-[11px] text-surface-400">{m.settings_translation_meta_quant({ value: spec.quantLabel })}</p>
 								{#if memoryAdvice.level === 'tight' || memoryAdvice.level === 'low'}
@@ -1195,6 +1206,9 @@
 							<p class="mt-2 break-words text-[11px] text-red-400">{state.error}</p>
 						{/if}
 						<p class="mt-1.5 text-[11px] italic text-surface-500" data-hymt2-description>{spec.description()}</p>
+						{#if variant === 'fumetotranslate-id'}
+							<button type="button" class="text-xs text-primary-400 underline" onclick={() => void openExternal('https://huggingface.co/fumetodev/fumetotranslate-manga-japanese-to-indonesian')}>{m.model_variant_hub()} ↗</button>
+						{/if}
 						{#if spec.deprecated && spec.replacedBy}
 							<p class="mt-1 text-[11px] text-amber-400/90" data-hymt2-deprecated-note>{m.settings_translation_encdec_replaced_note({ model: HYMT2_VARIANTS[spec.replacedBy].title() })}</p>
 						{/if}
@@ -1260,7 +1274,7 @@
 					</div>
 					<div class="mt-1.5 flex items-center gap-3">
 						<div class="min-w-0 flex-1" data-hymt2-meta>
-							<p class="text-[11px] text-surface-400">{m.settings_translation_meta_model({ value: spec.modelName })}</p>
+							<p class="break-all text-[11px] text-surface-400">{m.settings_translation_meta_model({ value: spec.modelName })}</p>
 							<p class="text-[11px] text-surface-400">{m.settings_translation_meta_size({ value: spec.sizeLabel })}</p>
 							<p class="text-[11px] text-surface-400">{m.settings_translation_meta_quant({ value: spec.quantLabel })}</p>
 							{#if memoryAdvice.level === 'tight' || memoryAdvice.level === 'low'}
@@ -1326,6 +1340,13 @@
 						</p>
 					{/if}
 					<p class="mt-1.5 text-[11px] italic text-surface-500" data-hymt2-description>{spec.description()}</p>
+					{#if variant === 'plamo3'}
+						<div class="mt-2 flex flex-wrap gap-2 text-xs text-surface-300">
+							<span>{m.model_variant_plamo_credit()}</span>
+							<button type="button" class="text-primary-400 underline" onclick={() => void openExternal('https://huggingface.co/pfnet/plamo-3-translate-0.8b-GGUF')}>{m.model_variant_hub()} ↗</button>
+							<button type="button" class="text-primary-400 underline" onclick={() => void openExternal('https://plamo.preferredai.jp/info/plamo-community-license-en')}>{m.model_variant_plamo_license()} ↗</button>
+						</div>
+					{/if}
 					{#if spec.deprecated}
 						<p class="mt-1 text-[11px] text-amber-400/90" data-hymt2-deprecated-note>{downloaded ? m.settings_translation_model_deprecated_note() : m.settings_translation_model_deprecated_unavailable()}</p>
 					{/if}
@@ -1668,7 +1689,9 @@
 				</select>
 			</div>
 			<p class="text-[11px] text-surface-500" data-on-device-language-hint>
-				{#if languagesFixedByModel}
+				{#if selectedIsPlamo || selectedIsIndonesian}
+					{HYMT2_VARIANTS[draft.hyMT2Variant].description()}
+				{:else if languagesFixedByModel}
 					{m.settings_translation_model_japanese_to_english_only({ model: m.model_variant_manga_v3_title() })}
 				{:else}
 					{m.settings_translation_hy_mt2_is_multilingual()}

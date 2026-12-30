@@ -1,5 +1,5 @@
 /**
- * Download manager for the on-device Japanese-to-English encoder-decoder translators.
+ * Download manager for the on-device Japanese manga encoder-decoder translators.
  *
  * Each model is five files, pinned to one Hugging Face revision, in its own folder under `appDataDir()/models/`
  * (`appDataDir()` is the Kotlin `context.dataDir` the native engine reads). Android only, like the engine that runs
@@ -18,7 +18,7 @@ import { exists as fsExists, mkdir as fsMkdir, remove as fsRemove, stat as fsSta
 import { downloadFile } from '$lib/util/model-downloader.js';
 import * as m from '$lib/paraglide/messages.js';
 
-export type EncDecModelId = 'manga-ja-en-v1' | 'fumetotranslate';
+export type EncDecModelId = 'manga-ja-en-v1' | 'fumetotranslate' | 'fumetotranslate-id';
 
 export interface EncDecModelFile {
 	name: string;
@@ -40,7 +40,7 @@ export interface EncDecModelSpec {
 	files: EncDecModelFile[];
 }
 
-/** The tokenizers' vocabularies are the same files in both models. */
+/** The English models share both vocabularies. */
 const VOCABULARIES: EncDecModelFile[] = [
 	{ name: 'enc-vocab.json', sizeBytes: 3_676_471, sha256: '20dee436709c3019526688882be31d0be209d70ad93180eff0e71f043711141e' },
 	{ name: 'dec-vocab.json', sizeBytes: 183_290, sha256: 'ab7b8c4a1a939c937c9f46dcd13ff651af54d6bd32f678e3f2439001fb9416f0' }
@@ -58,6 +58,20 @@ export const ENCDEC_MODELS: Record<EncDecModelId, EncDecModelSpec> = {
 			{ name: 'decoder.int8.onnx', sizeBytes: 84_639_888, sha256: 'c34cd737fa97582228d9ddd43128161280a15866b07e72a8cd350c699b232eb0' },
 			...VOCABULARIES,
 			{ name: 'meta.json', sizeBytes: 325, sha256: 'dbd866b9684d46452bc7076fbe803439e6b1745188d751f0cb18abcfb335f347' }
+		]
+	},
+	'fumetotranslate-id': {
+		repo: 'fumetodev/fumetotranslate-manga-japanese-to-indonesian',
+		dir: 'fumetotranslate-id',
+		revision: '4e68144c0d1720b6827dd66c802cf41fbad95f6c',
+		repoFolder: 'int8',
+		pageModel: true,
+		files: [
+			{ name: 'dec-vocab.json', sizeBytes: 185_476, sha256: '471fb0902d94d119dc66d746a7b13528bc9eeb1c2e6f887344bfc0715bd2de88' },
+			{ name: 'decoder.int8.onnx', sizeBytes: 90_095_234, sha256: '7bb5e1d9f08a12f54b1e23e32da76822af4d42bcb9f403c81f8f099689c04ef1' },
+			{ name: 'enc-vocab.json', sizeBytes: 3_676_471, sha256: '20dee436709c3019526688882be31d0be209d70ad93180eff0e71f043711141e' },
+			{ name: 'encoder.int8.onnx', sizeBytes: 358_353_978, sha256: '4ea5dea8177220a57f108ded3cfb9b12c771a91b5e4f84eaa281bb5c89cbc855' },
+			{ name: 'meta.json', sizeBytes: 625, sha256: 'bad53ae68b38fbfaf4dab219c78b21f0ec7987abb2f5d3ffc760312ecee49886' }
 		]
 	},
 	fumetotranslate: {
@@ -100,6 +114,7 @@ const idleState = (): EncDecModelDownloadState => ({ status: 'idle', error: unde
 /** One store per model: one model downloading must not show as progress on the other's card. */
 export const encdecModelDownloadStates: Record<EncDecModelId, Writable<EncDecModelDownloadState>> = {
 	'manga-ja-en-v1': writable(idleState()),
+	'fumetotranslate-id': writable(idleState()),
 	fumetotranslate: writable(idleState())
 };
 
@@ -231,7 +246,7 @@ async function validateDownloadedModel(id: EncDecModelId): Promise<void> {
 	}
 	if (!probe || !/[A-Za-z]/.test(probe)) {
 		await removeEncDecModelFiles(id);
-		throw new Error('The translation model downloaded but failed its Japanese-to-English check.');
+		throw new Error('The translation model downloaded but failed its translation check.');
 	}
 }
 

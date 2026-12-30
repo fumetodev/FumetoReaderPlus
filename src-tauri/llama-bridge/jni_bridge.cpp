@@ -42,6 +42,7 @@
 #include "cpu_topology.h"
 #include "manga_guidance.h"
 #include "index_translate_prompt.h"
+#include "plamo_prompt.h"
 #include "recurrent_prefix.h"
 
 #define LOG_TAG "FumetoLlama"
@@ -170,7 +171,7 @@ static std::vector<std::string> g_manual_stops;
 // answers to the prompt it was trained with, and the file alone does not say
 // which one that was. A file that cannot follow the requested profile is
 // rejected instead.
-enum class PromptProfile { HyMT2, IndexTranslate };
+enum class PromptProfile { HyMT2, IndexTranslate, Plamo3 };
 static PromptProfile g_prompt_profile = PromptProfile::HyMT2;
 
 // True for a model whose memory cannot drop a prompt tail (recurrent_prefix.h).
@@ -238,7 +239,7 @@ static float clampTemperature(float requested) {
 // the user's setting is not consulted for it: its published scores are greedy
 // ones, and the Hy-MT2 chain below measured lower on it.
 static float effectiveTemperature(float requested) {
-    if (g_prompt_profile == PromptProfile::IndexTranslate) return 0.0f;
+    if (g_prompt_profile != PromptProfile::HyMT2) return 0.0f;
     return clampTemperature(requested);
 }
 
@@ -264,7 +265,7 @@ static bool rebuildSamplerLocked(float temperature) {
         LOGE("Failed to initialize sampler chain");
         return false;
     }
-    if (g_prompt_profile == PromptProfile::IndexTranslate) {
+    if (g_prompt_profile != PromptProfile::HyMT2) {
         // Argmax and nothing else: no repeat penalty, no truncation.
         llama_sampler_chain_add(built, llama_sampler_init_greedy());
     } else {
@@ -845,7 +846,19 @@ static bool loadModelLocked(
     // Resolve how this model's prompts get wrapped. Hunyuan-dense is checked
     // first so the bundled Hy-MT2 variants take exactly the path they always
     // have; only a model that fails that check reaches the later branches.
-    if (wantsIndexTranslate) {
+    const bool plamo = promptProfile == "plamo3";
+    if (plamo) {
+        const auto * vocab = llama_model_get_vocab(g_model);
+        std::vector<llama_token> probe;
+        if (llama_vocab_type(vocab) != LLAMA_VOCAB_TYPE_PLAMO3 ||
+            !fumeto::plamo::prompt(vocab, "テスト", "en", "", probe)) {
+            freeModelStateLocked();
+            g_last_load_error = "wrong-model-family";
+            return false;
+        }
+        g_prompt_profile = PromptProfile::Plamo3;
+        g_manual_stops = {"<|plamo:"};
+    } else if (wantsIndexTranslate) {
         g_prompt_profile = PromptProfile::IndexTranslate;
         g_template_mode = TemplateMode::ChatML;
         // The terminator is an end-of-generation token in this family's
@@ -879,8 +892,8 @@ static bool loadModelLocked(
 
     // Create context with small n_ctx for comic bubble translation
     llama_context_params ctx_params = llama_context_default_params();
-    ctx_params.n_ctx = N_CTX;
-    ctx_params.n_batch = N_CTX;
+    ctx_params.n_ctx = plamo ? 4096 : N_CTX;
+    ctx_params.n_batch = ctx_params.n_ctx;
     ctx_params.n_threads = g_thread_count;
     ctx_params.n_threads_batch = g_thread_count;
     // llama.cpp disables its phase timers by default. The debug/runtime JSON
@@ -904,7 +917,7 @@ static bool loadModelLocked(
     // Exercise the embedded template once during load, before reporting the
     // model ready. Every real request still applies the complete template.
     std::string templateProbe;
-    if (!applyChatTemplate(
+    if (!plamo && !applyChatTemplate(
             buildTranslationInstruction("test", "ja", "en", "Japanese", "English"),
             templateProbe)) {
         freeModelStateLocked();
@@ -919,16 +932,16 @@ static bool loadModelLocked(
     // Names the resolved template mode rather than assuming Hy-MT2: this line
     // is the first thing read when diagnosing a user-supplied model, and
     // labelling a Qwen or Gemma build "Hy-MT2" sends that search the wrong way.
-    const char * modeName =
+    const char * modeName = plamo ? "PFML3" :
         g_template_mode == TemplateMode::HunyuanDense ? "hunyuan-dense"
         : g_template_mode == TemplateMode::Builtin ? "embedded-template"
         : g_template_mode == TemplateMode::ChatML ? "chatml"
         : "manual-format";
     LOGI("Model loaded: %s; profile=%s, template=%s, prefix=%s, n_ctx=%d, threads=%d, n_gpu_layers=0, seed=%u, temp=%.2f, load_ms=%.2f",
          modelDescription[0] ? modelDescription : "unknown",
-         g_prompt_profile == PromptProfile::IndexTranslate ? "index-translate" : "hy-mt2",
+         g_prompt_profile == PromptProfile::Plamo3 ? "plamo3" : g_prompt_profile == PromptProfile::IndexTranslate ? "index-translate" : "hy-mt2",
          modeName, g_recurrent_memory ? "state-snapshot" : "kv-rewind",
-         N_CTX, g_thread_count, SAMPLER_SEED, g_sampler_temperature, g_last_load_ms);
+         ctx_params.n_ctx, g_thread_count, SAMPLER_SEED, g_sampler_temperature, g_last_load_ms);
     return true;
 }
 
@@ -1029,7 +1042,7 @@ static std::string translateLocked(
         const std::string & text,
         const std::string & srcLang,
         const std::string & tgtLang,
-        float temperature) {
+        float temperature, const std::string & page = "") {
     if (!g_model || !g_ctx || !g_sampler) {
         return "[ERROR] Model not loaded";
     }
@@ -1050,29 +1063,26 @@ static std::string translateLocked(
     if (textValue.empty()) return "";
     const int64_t inferenceStartedUs = llama_time_us();
 
-    // The loaded profile's instruction, represented as a single user message
-    // with no system prompt. For Hy-MT2 that is the phase-tested manga
-    // instruction: llama_chat_apply_template adds the Hunyuan user/assistant
-    // markers and tokenizeFullPrompt prepends GGUF BOS.
-    const std::string userInstruction = buildTranslationInstruction(
-        textValue, srcLang, tgtLang, sourceName, targetName);
-
-    std::string prompt;
-    if (!applyChatTemplate(userInstruction, prompt)) {
-        return "[ERROR] Chat template failed";
-    }
-
+    const int room = static_cast<int>(llama_n_ctx(g_ctx));
     std::vector<llama_token> promptTokens;
-    if (!tokenizeFullPrompt(prompt, promptTokens)) {
-        return "[ERROR] Tokenization failed";
+    if (g_prompt_profile == PromptProfile::Plamo3) {
+        const auto * vocab = llama_model_get_vocab(g_model);
+        if (srcLang != "ja" || !fumeto::plamo::prompt(vocab, textValue, tgtLang, page, promptTokens))
+            return "[ERROR] Invalid PLaMo translation request";
+        // Preserve the requested line and answer budget if a page is too long.
+        if (!page.empty() && promptTokens.size() + N_PREDICT > static_cast<size_t>(room)
+            && !fumeto::plamo::prompt(vocab, textValue, tgtLang, "", promptTokens))
+            return "[ERROR] Tokenization failed";
+    } else {
+        const std::string instruction = buildTranslationInstruction(
+            textValue, srcLang, tgtLang, sourceName, targetName);
+        std::string prompt;
+        if (!applyChatTemplate(instruction, prompt)) return "[ERROR] Chat template failed";
+        if (!tokenizeFullPrompt(prompt, promptTokens)) return "[ERROR] Tokenization failed";
     }
-    if (promptTokens.size() >= static_cast<size_t>(N_CTX)) {
-        LOGE("Prompt exceeds context: %zu/%d tokens", promptTokens.size(), N_CTX);
+    if (promptTokens.size() >= static_cast<size_t>(room))
         return "[ERROR] Input is too long for the local model";
-    }
-
-    const int maxPredict = std::min(
-        N_PREDICT, N_CTX - static_cast<int>(promptTokens.size()));
+    const int maxPredict = std::min(N_PREDICT, room - static_cast<int>(promptTokens.size()));
     if (maxPredict <= 0) {
         return "[ERROR] No context space remains for translation";
     }
@@ -1329,20 +1339,20 @@ static std::string translateLocked(
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_fumeto_reader_llama_LlamaBridge_nativeTranslate(
         JNIEnv * env, jobject /*obj*/,
-        jstring jText, jstring jSourceLang, jstring jTargetLang, jfloat jTemperature) {
+        jstring jText, jstring jSourceLang, jstring jTargetLang, jfloat jTemperature, jstring jPage) {
     std::lock_guard<std::mutex> lock(g_mutex);
 
     std::string text;
     std::string srcLang;
-    std::string tgtLang;
-    if (!jstringToUtf8(env, jText, text) ||
+    std::string tgtLang, page;
+    if (!jstringToUtf8(env, jPage, page) || !jstringToUtf8(env, jText, text) ||
         !jstringToUtf8(env, jSourceLang, srcLang) ||
         !jstringToUtf8(env, jTargetLang, tgtLang)) {
         return utf8ToJString(env, "[ERROR] Unable to read translation input");
     }
 
     return utf8ToJString(
-        env, translateLocked(text, srcLang, tgtLang, static_cast<float>(jTemperature)));
+        env, translateLocked(text, srcLang, tgtLang, static_cast<float>(jTemperature), page));
 }
 
 // ============================================================
@@ -1389,7 +1399,7 @@ Java_com_fumeto_reader_llama_LlamaBridge_nativeGetRuntimeInfo(
         "\"last_load_ms\":%.3f,\"temperature\":%.3f,\"last_inference\":%s}",
         g_thread_count, g_core_census.cores, g_core_census.fast, g_core_census.unreadable,
         g_model && g_ctx && g_sampler ? "true" : "false",
-        g_prompt_profile == PromptProfile::IndexTranslate ? "index-translate" : "hy-mt2",
+        g_prompt_profile == PromptProfile::Plamo3 ? "plamo3" : g_prompt_profile == PromptProfile::IndexTranslate ? "index-translate" : "hy-mt2",
         g_recurrent_memory ? "state-snapshot" : "kv-rewind",
         ggml_cpu_has_neon() ? "true" : "false",
         ggml_cpu_has_dotprod() ? "true" : "false",

@@ -157,9 +157,8 @@ class LlamaBridge(
      *   the one checkpoint trained with a per-target terminology block.
      *   Anything else keeps the English-only behaviour every earlier model
      *   shipped with.
-     * @param promptProfile "index-translate" for a model of that family, which
-     *   has its own instruction, chat wrapping and sampler. Anything else is
-     *   the Hy-MT2 behaviour, so an older caller that omits it changes nothing.
+     * @param promptProfile "index-translate" uses ChatML and "plamo3" uses PFML3.
+     *   Older callers default to the Hy-MT2 prompt and sampler.
      */
     private external fun nativeLoadModel(
         modelPath: String,
@@ -173,7 +172,8 @@ class LlamaBridge(
         text: String,
         sourceLang: String,
         targetLang: String,
-        temperature: Float
+        temperature: Float,
+        page: String
     ): String
     private external fun nativeUnloadModel()
     /** Machine-readable reason for the last failed load; see the JNI doc. */
@@ -478,6 +478,12 @@ class LlamaBridge(
         targetLang: String,
         temperature: Float,
         callbackId: String
+    ) = translateWithPage(text, sourceLang, targetLang, temperature, "", callbackId)
+
+    @JavascriptInterface
+    fun translateWithPage(
+        text: String, sourceLang: String, targetLang: String,
+        temperature: Float, page: String, callbackId: String
     ) {
         if (destroyed.get()) return
         if (!nativeAvailable) {
@@ -507,7 +513,7 @@ class LlamaBridge(
                     // Wake lock + idle-timer scope: held only while decoding.
                     InferenceForegroundService.notifyInferenceActive()
                     val result = try {
-                        nativeTranslate(text, sourceLang, targetLang, temperature)
+                        nativeTranslate(text, sourceLang, targetLang, temperature, page)
                     } finally {
                         processLifecycle.endInference(bridgeGeneration)
                         InferenceForegroundService.notifyInferenceIdle()
@@ -624,6 +630,8 @@ class LlamaBridge(
                         return@launch
                     }
 
+                    val digest = if (destFile.name == "plamo-3-translate-0.8b-Q4_K_M.gguf")
+                        java.security.MessageDigest.getInstance("SHA-256") else null
                     val totalBytes = body.contentLength()
                     var downloadedBytes = 0L
                     var lastProgressReport = 0L
@@ -634,6 +642,7 @@ class LlamaBridge(
                             var bytesRead: Int
 
                             while (input.read(buffer).also { bytesRead = it } != -1) {
+                                digest?.update(buffer, 0, bytesRead)
                                 output.write(buffer, 0, bytesRead)
                                 downloadedBytes += bytesRead
 
@@ -643,6 +652,12 @@ class LlamaBridge(
                                     reportProgress(callbackId, downloadedBytes, totalBytes)
                                 }
                             }
+                        }
+                    }
+                    if (digest != null) {
+                        val hash = digest.digest().joinToString("") { "%02x".format(it) }
+                        check(hash == "70891ec70dc7ab4205745a38307867c2881b99239f20327927633abfe4bc9ec6") {
+                            "PLaMo download checksum mismatch"
                         }
                     }
                 }

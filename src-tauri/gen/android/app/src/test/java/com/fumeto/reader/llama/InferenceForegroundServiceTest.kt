@@ -18,6 +18,11 @@ class InferenceForegroundServiceTest {
         InferenceForegroundService.modelLabelForPath("/storage/emulated/0/Android/data/com.fumeto.reader/files/models/$filename")
 
     @Test
+    fun `PLaMo has its own notification label`() {
+        assertEquals("PLaMo 3 Translate 0.8B (Q4_K_M)", label("plamo-3-translate-0.8b-Q4_K_M.gguf"))
+    }
+
+    @Test
     fun `stock quant gets the default label`() {
         assertEquals("Hy-MT2 1.8B (1.25-bit)", label("Hy-MT2-1.8B-1.25Bit.gguf"))
     }

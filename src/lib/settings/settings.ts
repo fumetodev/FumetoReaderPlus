@@ -318,7 +318,7 @@ export interface FumetoSettings {
 	 * fresh install is seeded with the recommended model instead
 	 * (`seedRecommendedOnDeviceModel`).
 	 */
-	hyMT2Variant: 'stock' | 'manga-v2' | 'manga-v3' | 'manga-v5' | 'index-manga-v1' | 'fumetotranslate' | 'manga-ja-en-v1' | 'custom';
+	hyMT2Variant: 'stock' | 'manga-v2' | 'manga-v3' | 'manga-v5' | 'index-manga-v1' | 'plamo3' | 'fumetotranslate-id' | 'fumetotranslate' | 'manga-ja-en-v1' | 'custom';
 	/**
 	 * How FumetoTranslate reads a page. 'page' translates the page's text blocks
 	 * together, each with the rest of the page in view (better and faster);

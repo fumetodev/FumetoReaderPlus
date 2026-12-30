@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages.js';
+	import { openExternal } from '$lib/util/external-links.js';
 	import RichMessage from '$lib/components/ui/RichMessage.svelte';
 	import { ggufDownloadState, downloadHyMT2Model, cancelModelDownload as cancelGgufDownload, deleteHyMT2Model, deleteCustomModel, isModelDownloaded, BUNDLED_HYMT2_VARIANTS, bundledSpec, type BundledHyMT2Variant } from '$lib/translation/gguf-model-manager.js';
 	import { settings } from '$lib/settings/settings.js';
@@ -28,6 +29,7 @@
 	// state by testing a single variant id — with a third variant that would
 	// have shown a v3 download's progress bar on the Standard model's row.
 	const USED_FOR: Record<BundledHyMT2Variant, string> = {
+		plamo3: m.model_variant_plamo_description() + ' · ' + m.model_variant_plamo_credit(),
 		stock: m.settings_models_on_device_translation_compact(),
 		'manga-v2': m.settings_models_on_device_translation_manga(),
 		'manga-v3': m.settings_models_on_device_translation_manga_2(),
@@ -40,24 +42,26 @@
 		'manga-v2': false,
 		'manga-v3': false,
 		'manga-v5': false,
+		plamo3: false,
 		'index-manga-v1': false
 	});
 
 	// The encoder-decoder translators run only where their native bridge is (Android); elsewhere they have no row.
 	const encdecRuns = encdecAvailable();
-	let encdecReady = $state<Record<EncDecModelId, boolean>>({ fumetotranslate: false, 'manga-ja-en-v1': false });
+	let encdecReady = $state<Record<EncDecModelId, boolean>>({ 'fumetotranslate-id': false, fumetotranslate: false, 'manga-ja-en-v1': false });
+	const indonesianDownload = encdecModelDownloadStates['fumetotranslate-id'];
 	const fumetotranslateDownload = encdecModelDownloadStates.fumetotranslate;
 	const mangaJaEnV1Download = encdecModelDownloadStates['manga-ja-en-v1'];
-	let encdecStates = $derived({ fumetotranslate: $fumetotranslateDownload, 'manga-ja-en-v1': $mangaJaEnV1Download });
+	let encdecStates = $derived({ 'fumetotranslate-id': $indonesianDownload, fumetotranslate: $fumetotranslateDownload, 'manga-ja-en-v1': $mangaJaEnV1Download });
 
 	async function refreshEncDecReady(): Promise<void> {
-		const next: Record<EncDecModelId, boolean> = { fumetotranslate: false, 'manga-ja-en-v1': false };
+		const next: Record<EncDecModelId, boolean> = { 'fumetotranslate-id': false, fumetotranslate: false, 'manga-ja-en-v1': false };
 		for (const id of ENCDEC_HYMT2_VARIANTS) next[id] = encdecRuns && (await isEncDecModelReady(id).catch(() => false));
 		encdecReady = next;
 	}
 
 	$effect(() => {
-		const statuses = [$fumetotranslateDownload.status, $mangaJaEnV1Download.status];
+		const statuses = [$indonesianDownload.status, $fumetotranslateDownload.status, $mangaJaEnV1Download.status];
 		if (statuses.every((status) => status === 'idle' || status === 'completed' || status === 'error')) untrack(() => { void refreshEncDecReady(); });
 	});
 
@@ -70,6 +74,7 @@
 			'manga-v2': false,
 			'manga-v3': false,
 			'manga-v5': false,
+			plamo3: false,
 			'index-manga-v1': false
 		};
 		for (const variant of BUNDLED_HYMT2_VARIANTS) {
@@ -121,7 +126,7 @@
 				name: HYMT2_VARIANTS[id].label,
 				sizeMB: Math.round(encdecModelTotalBytes(id) / (1024 * 1024)),
 				sizeLabel: HYMT2_VARIANTS[id].sizeLabel,
-				usedFor: m.settings_models_on_device_translation_fast(),
+				usedFor: id === 'fumetotranslate-id' ? m.model_variant_indonesian_description() : m.settings_models_on_device_translation_fast(),
 				state: encdecStates[id],
 				ready: encdecReady[id],
 				deprecated: HYMT2_VARIANTS[id].deprecated,
@@ -130,7 +135,7 @@
 				remove: () => void deleteEncDecModel(id).then(() => refreshEncDecReady()).catch(() => {})
 			}))
 			: [];
-		const bundled: ModelRow[] = BUNDLED_HYMT2_VARIANTS.filter((variant) => !bundledSpec(variant).deprecated || downloaded[variant]).map((variant) => {
+		const bundled: ModelRow[] = BUNDLED_HYMT2_VARIANTS.filter((v) => v !== 'plamo3' || isAndroid).filter((variant) => !bundledSpec(variant).deprecated || downloaded[variant]).map((variant) => {
 			const spec = bundledSpec(variant);
 			return {
 				key: variant,
@@ -231,6 +236,9 @@
 				<div class="min-w-0 flex-1">
 					<p class="break-words text-xs leading-snug text-surface-200">{row.name}</p>
 					<p class="break-words text-[11px] leading-snug text-surface-500">{row.usedFor} · {row.sizeLabel ?? formatMB(row.sizeMB)}</p>
+					{#if row.variant === 'plamo3'}
+						<button type="button" class="text-xs text-primary-400 underline" onclick={() => void openExternal('https://plamo.preferredai.jp/info/plamo-community-license-en')}>{m.model_variant_plamo_license()} ↗</button>
+					{/if}
 					{#if adviceFor(row.sizeMB).level === 'tight' || adviceFor(row.sizeMB).level === 'low'}
 						{@const advice = adviceFor(row.sizeMB)}
 						<p
